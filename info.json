@@ -1,0 +1,12 @@
+{
+  "name": "RateCalculatorBlueprintCopy",
+  "version": "1.0.0",
+  "title": "Rate Calculator Blueprint Copy",
+  "author": "CustomAddon",
+  "factorio_version": "2.1",
+  "dependencies": [
+    "base >= 2.1.0",
+    "RateCalculator >= 3.0.0"
+  ],
+  "description": "Добавляет кнопку копирования входящих ингредиентов в формате Rich Text для описания чертежей."
+}

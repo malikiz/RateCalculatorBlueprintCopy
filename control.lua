@@ -1,4 +1,4 @@
--- Рекурсивный поиск элемента по имени внутри окна Rate Calculator
+-- Рекурсивный поиск элемента по имени
 local function find_elem(parent, target_name)
   if not (parent and parent.valid) then return nil end
   if parent.name == target_name then return parent end
@@ -9,12 +9,37 @@ local function find_elem(parent, target_name)
   return nil
 end
 
--- Извлечение строкового числа из локализованной подписи Rate Calculator
+-- Добавление кнопки в заголовок окна Rate Calculator
+local function ensure_copy_button(player)
+  if not (player and player.valid) then return end
+  local rcalc_win = player.gui.screen.rcalc_window
+  if rcalc_win and rcalc_win.valid then
+    local titlebar = rcalc_win.children[1]
+    if titlebar then
+      if titlebar.rcalc_bp_copy_btn then
+        titlebar.rcalc_bp_copy_btn.destroy()
+      end
+      local btn = titlebar.add({
+        type = "sprite-button",
+        name = "rcalc_bp_copy_btn",
+        style = "tool_button",
+        sprite = "utility/copy",
+        tooltip = "Скопировать входящие ингредиенты (Rich Text)"
+      })
+      btn.style.size = { 24, 24 }
+      btn.style.padding = 2
+
+      titlebar.swap_children(#titlebar.children - 1, #titlebar.children)
+    end
+  end
+end
+
+
+-- Извлечение числа из подписи Rate Calculator
 local function extract_rate_text(caption)
   if type(caption) == "string" then
     return caption
   elseif type(caption) == "table" then
-    -- Структура в gui-rates.lua: {"gui.rcalc-colored-caption", {"", rate_caption, suffix}, color}
     if caption[1] == "gui.rcalc-colored-caption" and type(caption[2]) == "table" then
       return tostring(caption[2][2] or "")
     end
@@ -30,7 +55,6 @@ local function get_ingredients_rich_text(player)
   local rates_flow = find_elem(rcalc_win, "rates_flow")
   if not (rates_flow and #rates_flow.children > 0) then return nil end
 
-  -- Проверяем первую колонку в rates_flow: является ли она блоком "ingredients"
   local first_col = rates_flow.children[1]
   local header = first_col.children[1]
   if not (header and type(header.caption) == "table" and header.caption[1] == "gui.rcalc-ingredients") then
@@ -42,7 +66,6 @@ local function get_ingredients_rich_text(player)
 
   local lines = {}
   for _, row in pairs(rates_table.children) do
-    -- Пропускаем служебные фиктивные ресурсы (электричество, загрязнение, тепло)
     if not string.find(row.name, "rcalc%-.*%-dummy") then
       local icon_elem = row.icon
       local tag = ""
@@ -63,12 +86,10 @@ local function get_ingredients_rich_text(player)
         end
       end
 
-      -- Последний элемент в строке — label со скоростью (rcalc_rate_label)
       local rate_label = row.children[#row.children]
       local rate_str = rate_label and extract_rate_text(rate_label.caption) or ""
 
       if tag ~= "" then
-        -- Формат строки: [item=iron-plate] 45
         table.insert(lines, tag .. " " .. rate_str)
       end
     end
@@ -81,61 +102,132 @@ local function get_ingredients_rich_text(player)
   return table.concat(lines, "\n")
 end
 
--- Создание или обновление окна с текстом для копирования (Ctrl+C)
-local function show_copy_window(player, text)
-  if player.gui.screen.rcalc_bp_copy_window then
-    player.gui.screen.rcalc_bp_copy_window.destroy()
+-- Закрытие нашего окна с возвратом очереди фокуса окну Rate Calculator
+local function close_copy_window(player)
+  local win = player.gui.screen.rcalc_bp_copy_window
+  local should_restore_rcalc = false
+
+  if win and win.valid then
+    should_restore_rcalc = win.tags and win.tags.restore_rcalc or false
+    win.destroy()
   end
 
+  -- Возвращаем окно Rate Calculator в player.opened, чтобы следующее нажатие Esc закрыло уже его
+  local rcalc_win = player.gui.screen.rcalc_window
+  if should_restore_rcalc and rcalc_win and rcalc_win.valid and rcalc_win.visible then
+    player.opened = rcalc_win
+  end
+end
+
+-- Окно для копирования (Ctrl+C)
+local function show_copy_window(player, text)
+  local rcalc_win = player.gui.screen.rcalc_window
+  local was_rcalc_opened = (player.opened == rcalc_win)
+
+  -- Удаляем старое окно, если было открыто
+  local old_win = player.gui.screen.rcalc_bp_copy_window
+  if old_win and old_win.valid then
+    was_rcalc_opened = was_rcalc_opened or (old_win.tags and old_win.tags.restore_rcalc) or false
+    old_win.destroy()
+  end
+
+  -- Проверяем в следующую миллисекунду/тик: если Rate Calculator успел скрыться при смене player.opened, возвращаем ему видимость
   local frame = player.gui.screen.add({
     type = "frame",
     name = "rcalc_bp_copy_window",
     direction = "vertical",
-    caption = "Скопируйте для чертежа (Ctrl + C)"
+    tags = { restore_rcalc = was_rcalc_opened }
   })
   frame.auto_center = true
+
+  -- Кастомная шапка (Titlebar)
+  local titlebar = frame.add({
+    type = "flow",
+    direction = "horizontal"
+  })
+  titlebar.drag_target = frame
+
+  local title = titlebar.add({
+    type = "label",
+    style = "frame_title",
+    caption = "Скопируйте для чертежа (Ctrl + C)",
+    ignored_by_interaction = true
+  })
+
+  local filler = titlebar.add({
+    type = "empty-widget",
+    style = "draggable_space_header",
+    ignored_by_interaction = true
+  })
+  filler.style.horizontally_stretchable = true
+  filler.style.height = 24
+  filler.style.right_margin = 4
+
+  titlebar.add({
+    type = "sprite-button",
+    name = "rcalc_bp_copy_close",
+    style = "frame_action_button",
+    sprite = "utility/close",
+    tooltip = { "gui.close-instruction" }
+  })
 
   local textbox = frame.add({
     type = "text-box",
     name = "rcalc_bp_copy_textbox",
     text = text
   })
-  textbox.style.width = 320
+  textbox.style.width = 340
   textbox.style.height = 160
   textbox.focus()
   textbox.select_all()
 
-  local close_btn = frame.add({
-    type = "button",
-    name = "rcalc_bp_copy_close",
-    caption = "Закрыть"
-  })
-  close_btn.style.horizontally_stretchable = true
+  -- Переключаем фокус на наше окно
+  player.opened = frame
+
+  -- Принудительно оставляем окно Rate Calculator видимым на экране
+  if rcalc_win and rcalc_win.valid then
+    rcalc_win.visible = true
+  end
+
+  frame.bring_to_front()
 end
 
--- Подключаем кнопку в заголовок окна Rate Calculator при его открытии
+-- Отслеживаем выделение рамкой Rate Calculator
+local function on_area_selected(event)
+  if event.item == "rcalc-selection-tool" then
+    local player_index = event.player_index
+    script.on_nth_tick(1, function()
+      script.on_nth_tick(1, nil)
+      local player = game.get_player(player_index)
+      if player then
+        ensure_copy_button(player)
+      end
+    end)
+  end
+end
+
+script.on_event(defines.events.on_player_selected_area, on_area_selected)
+script.on_event(defines.events.on_player_alt_selected_area, on_area_selected)
+
+-- Резервная проверка при открытии окна через горячую клавишу или закрепление
 script.on_event(defines.events.on_gui_opened, function(event)
   local player = game.get_player(event.player_index)
-  if not player then return end
+  if player then
+    ensure_copy_button(player)
+  end
+end)
 
-  local rcalc_win = player.gui.screen.rcalc_window
-  if rcalc_win and rcalc_win.valid and rcalc_win.visible then
-    local titlebar = rcalc_win.children[1]
-    if titlebar and not titlebar.rcalc_bp_copy_btn then
-      -- Добавляем кнопку в шапку окна перед кнопкой закрытия
-      local btn = titlebar.add({
-        type = "sprite-button",
-        name = "rcalc_bp_copy_btn",
-        style = "frame_action_button",
-        sprite = "utility/copy",
-        tooltip = "Скопировать входящие ингредиенты (Rich Text)"
-      })
-      titlebar.swap_children(#titlebar.children - 1, #titlebar.children)
+-- Закрытие окна по нажатию Esc или E
+script.on_event(defines.events.on_gui_closed, function(event)
+  if event.element and event.element.valid and event.element.name == "rcalc_bp_copy_window" then
+    local player = game.get_player(event.player_index)
+    if player then
+      close_copy_window(player)
     end
   end
 end)
 
--- Обработка нажатий на кнопки нашего аддона
+-- Обработка кликов
 script.on_event(defines.events.on_gui_click, function(event)
   local elem = event.element
   if not (elem and elem.valid) then return end
@@ -148,8 +240,6 @@ script.on_event(defines.events.on_gui_click, function(event)
       show_copy_window(player, result_text)
     end
   elseif elem.name == "rcalc_bp_copy_close" then
-    if player.gui.screen.rcalc_bp_copy_window then
-      player.gui.screen.rcalc_bp_copy_window.destroy()
-    end
+    close_copy_window(player)
   end
 end)
